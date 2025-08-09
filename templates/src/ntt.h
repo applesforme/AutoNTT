@@ -29,13 +29,16 @@ constexpr int log2(int x) {
 #define MOD {MOD}
 
 #if MOD == 12289
-    #define USE_Q12289
+	#define USE_Q12289
+	#define READ_DELAY 8
 #elif MOD == 8380417
-    #define USE_Q8380417
+	#define USE_Q8380417
+	#define READ_DELAY 10
 #elif MOD == 3221225473
-    #define USE_Q3221225473
+	#define USE_Q3221225473
+	#define READ_DELAY 12
 #else
-    #error "Unsupported mod value. Please define MOD as 12289 or 8380417."
+    #error "Unsupported mod value. Please define MOD as 12289 or 8380417 or 3221225473."
 #endif
 
 // Number of coefficients
@@ -50,8 +53,8 @@ constexpr int WIDTH = 2*BU;
 constexpr int DEPTH = n / WIDTH;
 constexpr int logDEPTH = {logDEPTH};
 
-constexpr int num_spat_stage = logBU + 1;
-constexpr int num_temp_stage = logN - (logBU + 1);
+constexpr int num_x_stage = logBU + 1;
+constexpr int num_l_stage = logN - (logBU + 1);
 
 constexpr int CH = {CH};
 
@@ -76,6 +79,5 @@ constexpr HostData psi = {PSI};
 
 // Bit reversed array of twiddle factors
 const Data tw_factors[n] = {{TW_FACTORS}};
-
 
 #endif // NTT_H
