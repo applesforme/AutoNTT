@@ -256,76 +256,98 @@ void l_stages(const int stage, tapa::istreams<Data, BU>& input_stream0, tapa::is
 	;
 }
 
-void x_stages( tapa::istreams<Data, BU>& input_stream0, tapa::istreams<Data, BU>& input_stream1, tapa::ostreams<Data, BU>& output_stream0, tapa::ostreams<Data, BU>& output_stream1 ){
+void bf_unit_x(const int stage, const int bf_gid, const int bf_gsize, const int bf_lid0, const int bf_lid, tapa::istream<Data>& input_stream0, tapa::istream<Data>& input_stream1, tapa::ostream<Data>& output_stream0, tapa::ostream<Data>& output_stream1)
+{
+	const int bf_id = (bf_gid << bf_gsize) + bf_lid0 + bf_lid;
 
-	const int num_of_stages = logBU + 1;
-	Data mem[num_of_stages+1][WIDTH];
 	ap_uint<logDEPTH> i = 0;
 
-NTT_SPATIAL_LOOP:
 	for(;;){
 #pragma HLS PIPELINE II = 1
-		bool do_read = 1;
-		for(int j = 0; j < BU; j++){
-#pragma HLS UNROLL
-			do_read &= !input_stream0[j].empty() & !input_stream1[j].empty() ;
-		}
+		if( !input_stream0.empty() && !input_stream1.empty() ){
+			Data in_even = input_stream0.read();
+			Data in_odd = input_stream1.read();
+		
+			Data out_even, out_odd;
 
-		//for(int i = 0; i < DEPTH; i++){
-		if( do_read == true ){
-INPUT_LOOP:
-			for(int j = 0; j < BU; j++){
-#pragma HLS UNROLL
-				mem[0][2*j] = input_stream0[j].read();
-				mem[0][2*j+1] = input_stream1[j].read();
-			}
+			int tw_idx = ((i*BU+bf_id)>>(logN-stage-1)) + (1<<stage);
+			butterfly(in_even, in_odd, tw_factors[tw_idx], &out_even, &out_odd);
 
-STAGE_LOOP:
-			for(int s = 0; s < num_of_stages; s++){
-#pragma HLS unroll 
-
-				int current_stage = s + logN - logBU -1;
-				int stage_shift = current_stage + 1;
-				int stride = n >> ((current_stage) + 1);
-				int next_stride = stride >> 1;
-
-				// For division
-				int shift = num_of_stages - (s + 1);
-
-				// For remainder
-				int mask = (1 << shift) -1;
-				int next_mask = ( 1 << (shift-1) ) -1;
-
-BUTTERFLY_LOOP:
-				for(int idx = 0; idx < BU; idx++){
-#pragma HLS unroll
-					Data out_even, out_odd;
-
-					int j = idx >> shift;
-					int k = idx & mask;
-
-					int tw_idx = ((i*BU+idx)>>(logN-stage_shift)) + (1<<current_stage);
-
-					int ind_even = (next_stride == 0) ? ( j << (shift+1) ) 
-						: ( j << (shift+1) ) + (k & next_mask) * 2 + (k >> (shift-1));
-					int ind_odd = ind_even + stride;
-
-					butterfly(mem[s][2*idx], mem[s][2*idx+1], tw_factors[tw_idx], &out_even, &out_odd);
-					mem[s+1][ind_even] = out_even;
-					mem[s+1][ind_odd] = out_odd;                   
-				}
-			}
-
-OUTPUT_LOOP:
-			for(int j = 0; j < BU; j++){
-#pragma HLS UNROLL
-				output_stream0[j].write(mem[num_of_stages][2*j]);
-				output_stream1[j].write(mem[num_of_stages][2*j+1]);
-			}
+			output_stream0.write(out_even);
+			output_stream1.write(out_odd);
 
 			i++;
 		}
 	}
+}
+
+void x_stage2(const int stage, const int bf_gid, tapa::istreams<Data, 1>& input_stream0_0, tapa::istreams<Data, 1>& input_stream0_1, tapa::istreams<Data, 1>& input_stream1_0, tapa::istreams<Data, 1>& input_stream1_1, tapa::ostreams<Data, 2>& output_stream0, tapa::ostreams<Data, 2>& output_stream1){
+
+	tapa::task()
+		.invoke<tapa::detach>(bf_unit_x, stage, bf_gid, 1, 0, tapa::seq(), input_stream0_0, input_stream0_1, output_stream0, output_stream1)
+		.invoke<tapa::detach>(bf_unit_x, stage, bf_gid, 1, 1, tapa::seq(), input_stream1_0, input_stream1_1, output_stream0, output_stream1)
+	;
+}
+
+void x_stage4(const int stage, const int bf_gid, tapa::istreams<Data, 2>& input_stream0_0, tapa::istreams<Data, 2>& input_stream0_1, tapa::istreams<Data, 2>& input_stream1_0, tapa::istreams<Data, 2>& input_stream1_1, tapa::ostreams<Data, 4>& output_stream0, tapa::ostreams<Data, 4>& output_stream1){
+
+	tapa::task()
+		.invoke<tapa::detach, 2>(bf_unit_x, stage, bf_gid, 2, 0, tapa::seq(), input_stream0_0, input_stream0_1, output_stream0, output_stream1)
+		.invoke<tapa::detach, 2>(bf_unit_x, stage, bf_gid, 2, 2, tapa::seq(), input_stream1_0, input_stream1_1, output_stream0, output_stream1)
+	;
+}
+
+void x_stage8(const int stage, const int bf_gid, tapa::istreams<Data, 4>& input_stream0_0, tapa::istreams<Data, 4>& input_stream0_1, tapa::istreams<Data, 4>& input_stream1_0, tapa::istreams<Data, 4>& input_stream1_1, tapa::ostreams<Data, 8>& output_stream0, tapa::ostreams<Data, 8>& output_stream1){
+
+	tapa::task()
+		.invoke<tapa::detach, 4>(bf_unit_x, stage, bf_gid, 3, 0, tapa::seq(), input_stream0_0, input_stream0_1, output_stream0, output_stream1)
+		.invoke<tapa::detach, 4>(bf_unit_x, stage, bf_gid, 3, 4, tapa::seq(), input_stream1_0, input_stream1_1, output_stream0, output_stream1)
+	;
+}
+
+void x_stage16(const int stage, const int bf_gid, tapa::istreams<Data, 8>& input_stream0_0, tapa::istreams<Data, 8>& input_stream0_1, tapa::istreams<Data, 8>& input_stream1_0, tapa::istreams<Data, 8>& input_stream1_1, tapa::ostreams<Data, 16>& output_stream0, tapa::ostreams<Data, 16>& output_stream1){
+
+	tapa::task()
+		.invoke<tapa::detach, 8>(bf_unit_x, stage, bf_gid, 4, 0, tapa::seq(), input_stream0_0, input_stream0_1, output_stream0, output_stream1)
+		.invoke<tapa::detach, 8>(bf_unit_x, stage, bf_gid, 4, 8, tapa::seq(), input_stream1_0, input_stream1_1, output_stream0, output_stream1)
+	;
+}
+
+void x_stage32(const int stage, const int bf_gid, tapa::istreams<Data, 16>& input_stream0_0, tapa::istreams<Data, 16>& input_stream0_1, tapa::istreams<Data, 16>& input_stream1_0, tapa::istreams<Data, 16>& input_stream1_1, tapa::ostreams<Data, 32>& output_stream0, tapa::ostreams<Data, 32>& output_stream1){
+
+	tapa::task()
+		.invoke<tapa::detach, 16>(bf_unit_x, stage, bf_gid, 5, 0, tapa::seq(), input_stream0_0, input_stream0_1, output_stream0, output_stream1)
+		.invoke<tapa::detach, 16>(bf_unit_x, stage, bf_gid, 5, 16, tapa::seq(), input_stream1_0, input_stream1_1, output_stream0, output_stream1)
+	;
+}
+
+void x_stages( tapa::istreams<Data, BU>& input_stream0, tapa::istreams<Data, BU>& input_stream1, tapa::ostreams<Data, BU>& output_stream0, tapa::ostreams<Data, BU>& output_stream1 ){
+
+#if num_x_stage != 1
+	tapa::streams<Data, BU*(num_x_stage-1), 2> x_stream0("x_stream0");
+	tapa::streams<Data, BU*(num_x_stage-1), 2> x_stream1("x_stream1");
+#endif
+
+	tapa::task()
+#if num_x_stage == 1
+		.invoke<tapa::detach, BU>(bf_unit_x, num_l_stage, 0, 0, 0, tapa::seq(), input_stream0, input_stream1, output_stream0, output_stream1)
+#else
+		.invoke<tapa::detach, BU>(bf_unit_x, num_l_stage, 0, 0, 0, tapa::seq(), input_stream0, input_stream1, x_stream0, x_stream1)
+  #if num_x_stage > 5
+		.invoke<tapa::detach, BU/32>(x_stage32, logN - 5, tapa::seq(), x_stream0, x_stream0, x_stream1, x_stream1, x_stream0, x_stream1) 
+  #endif
+  #if num_x_stage > 4
+		.invoke<tapa::detach, BU/16>(x_stage16, logN - 4, tapa::seq(), x_stream0, x_stream0, x_stream1, x_stream1, x_stream0, x_stream1) 
+  #endif
+  #if num_x_stage > 3
+		.invoke<tapa::detach, BU/8>(x_stage8, logN - 3, tapa::seq(), x_stream0, x_stream0, x_stream1, x_stream1, x_stream0, x_stream1) 
+  #endif
+  #if num_x_stage > 2
+		.invoke<tapa::detach, BU/4>(x_stage4, logN - 2, tapa::seq(), x_stream0, x_stream0, x_stream1, x_stream1, x_stream0, x_stream1) 
+  #endif
+		.invoke<tapa::detach, BU/2>(x_stage2, logN - 1, tapa::seq(), x_stream0, x_stream0, x_stream1, x_stream1, output_stream0, output_stream1) 
+#endif
+	;
 }
 
 void input_mem_stage(tapa::istream<Data>& i_stream0, tapa::istream<Data>& i_stream1, tapa::ostream<Data>& o_stream0, tapa::ostream<Data>& o_stream1){
@@ -798,6 +820,9 @@ void ntt_core(tapa::istreams<Data, BU> core_istreams0, tapa::istreams<Data, BU> 
 
 	tapa::streams<Data, BU*(num_l_stage+1), 2> core_streams0("core_streams");
 	tapa::streams<Data, BU*(num_l_stage+1), 2> core_streams1("core_streams");
+	//tapa::streams<Data, BU*(logN), 2> core_streams0("core_streams");
+	//tapa::streams<Data, BU*(logN), 2> core_streams1("core_streams");
+
 
 	tapa::task()
 		.invoke<tapa::detach, BU>(input_mem_stage, core_istreams0, core_istreams1, core_streams0, core_streams1)

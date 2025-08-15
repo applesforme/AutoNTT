@@ -50,7 +50,7 @@ constexpr int WIDTH = 2*BU;
 constexpr int DEPTH = n / WIDTH;
 constexpr int logDEPTH = {logDEPTH};
 
-constexpr int num_x_stage = logBU + 1;
+#define num_x_stage ({logBU} + 1)
 constexpr int num_l_stage = logN - (logBU + 1);
 
 constexpr int CH = {CH};
