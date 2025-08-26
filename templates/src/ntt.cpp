@@ -142,89 +142,52 @@ void bf_unit(const int stage, const int bf_id, tapa::istream<Data>& input_stream
 #pragma HLS bind_storage variable=mem2 type=RAM_S2P impl=lutram 
 #pragma HLS bind_storage variable=mem3 type=RAM_S2P impl=lutram 
 
-	//memory read/write data count
-	ap_uint<logDEPTH> read_idx = 0;     
-	ap_uint<logDEPTH> write_idx = 0;     
-
-	ap_uint<logDEPTH> read_limit = 0;     
-	ap_uint<logDEPTH> write_limit = 0;     
-	bool set_read_limit = 0;
-	bool set_write_limit = 0;
-	bool mem_empty = true;
-
 BF_UNIT_LOOP:
 	for(;;){
+		for(int read_idx = 0; read_idx < DEPTH; read_idx++){
+#pragma HLS pipeline II = 1
+			ap_uint<1> read_mem_idx = (read_idx >> shift) % 2;
+
+			ap_uint<logDEPTH> read_upper_addr = (read_idx >> (shift+1)) << (shift);
+			ap_uint<logDEPTH> read_lower_addr = (read_idx & mask);
+			ap_uint<logDEPTH> raddr = read_upper_addr | read_lower_addr;
+
+			Data in_even = input_stream0.read();
+			Data in_odd = input_stream1.read();
+
+			if(read_mem_idx == 0){    
+				mem0[raddr] = in_even;
+				mem1[raddr] = in_odd;
+			}
+			else{
+				mem2[raddr] = in_even;
+				mem3[raddr] = in_odd;
+			}
+		}
+
+		for(int read_idx = 0; read_idx < DEPTH; read_idx++){
 #pragma HLS pipeline II = 1
 #pragma HLS dependence variable=mem0 type=inter false
 #pragma HLS dependence variable=mem1 type=inter false
 #pragma HLS dependence variable=mem2 type=inter false
 #pragma HLS dependence variable=mem3 type=inter false
+			ap_uint<1> read_mem_idx = (read_idx >> shift) % 2;
 
-		// Indexing
-		ap_uint<1> read_mem_idx = (read_idx >> shift) % 2;
+			ap_uint<logDEPTH> read_upper_addr = (read_idx >> (shift+1)) << (shift);
+			ap_uint<logDEPTH> read_lower_addr = (read_idx & mask);
+			ap_uint<logDEPTH> raddr = read_upper_addr | read_lower_addr;
 
-		ap_uint<logDEPTH> read_upper_addr = (read_idx >> (shift+1)) << (shift);
-		ap_uint<logDEPTH> read_lower_addr = (read_idx & mask);
-		ap_uint<logDEPTH> raddr = read_upper_addr | read_lower_addr;
+			Data in_even, in_odd;
 
-		ap_uint<1> write_mem_idx = (write_idx >> shift) % 2;
-
-		ap_uint<logDEPTH> write_upper_addr = (write_idx >> (shift+1)) << (shift);
-		ap_uint<logDEPTH> write_lower_addr = (write_idx & mask);
-		ap_uint<logDEPTH> waddr = write_upper_addr | write_lower_addr;
-
-		// Safety checks
-		bool write_safe = write_limit != write_idx;
-		bool read_safe = read_limit != read_idx || mem_empty == true;
-
-		if( set_write_limit == 1 ){
-			mem_empty = false;
-		}
-		else if( set_read_limit == 1 && write_idx == read_idx ){
-			mem_empty = true;
-		}
-
-		if( set_read_limit == 1 ){
-			read_limit = write_idx;	
-			read_limit[shift] = 0;
-		}
-		set_read_limit = 0;
-
-		if( set_write_limit == 1 ){
-			write_limit = read_idx;	
-			write_limit[shift] = 0;
-		}
-		set_write_limit = 0;
-
-
-		if( write_safe == true ){
-			Data output_data0;
-			Data output_data1;
-
-			if(write_mem_idx == 0){
-				output_data0 = mem0[waddr];
-				output_data1 = mem2[waddr];
+			if(read_mem_idx == 0){    
+				in_even = mem0[raddr];
+				in_odd = mem1[raddr];
 			}
 			else{
-				output_data0 = mem1[waddr];
-				output_data1 = mem3[waddr];
+				in_even = mem2[raddr];
+				in_odd = mem3[raddr];
 			}
 
-			output_stream0.write(output_data0);
-			output_stream1.write(output_data1);
-
-			if(write_mem_idx == 1){    
-				set_read_limit = 1;
-			}
-
-			write_idx++;
-		}
-
-		if( read_safe == true && !input_stream0.empty()&& !input_stream1.empty() ){
-
-			Data in_even = input_stream0.read();
-			Data in_odd = input_stream1.read();
-	
 			Data out_even, out_odd;
 
 			int tw_idx = (((int)read_idx*BU) >> (logN - stage_shift)) + (1<<stage);
@@ -239,12 +202,30 @@ BF_UNIT_LOOP:
 				mem2[raddr] = out_even;
 				mem3[raddr] = out_odd;
 			}
+		}
 
-			if(read_mem_idx == 1){    
-				set_write_limit = 1;
+		for(int write_idx = 0; write_idx < DEPTH; write_idx++){
+#pragma HLS pipeline II = 1
+			ap_uint<1> write_mem_idx = (write_idx >> shift) % 2;
+
+			ap_uint<logDEPTH> write_upper_addr = (write_idx >> (shift+1)) << (shift);
+			ap_uint<logDEPTH> write_lower_addr = (write_idx & mask);
+			ap_uint<logDEPTH> waddr = write_upper_addr | write_lower_addr;
+
+			Data output_data0;
+			Data output_data1;
+
+			if(write_mem_idx == 0){
+				output_data0 = mem0[waddr];
+				output_data1 = mem2[waddr];
+			}
+			else{
+				output_data0 = mem1[waddr];
+				output_data1 = mem3[waddr];
 			}
 
-			read_idx++;
+			output_stream0.write(output_data0);
+			output_stream1.write(output_data1);
 		}
 	}
 }
