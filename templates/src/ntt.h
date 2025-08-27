@@ -31,6 +31,9 @@ constexpr int log2(int x) {
 #if MOD == 12289
 	#define USE_Q12289
 	#define READ_DELAY 8
+#elif MOD == 7681
+	#define USE_Q7681
+	#define READ_DELAY 8
 #elif MOD == 8380417
 	#define USE_Q8380417
 	#define READ_DELAY 10
